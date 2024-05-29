@@ -8,7 +8,9 @@ import re
 import sys
 from datetime import datetime
 
+import optuna
 import neptune
+import neptune.integrations.optuna as optuna_utils
 from aphrodite import LLM, SamplingParams
 from datasets import DownloadMode, load_dataset
 from transformers import LlamaTokenizerFast, AutoTokenizer, LlamaTokenizer
@@ -28,7 +30,6 @@ class ExperimentRunner:
         self.in_text = []
         self.out_text = []
         print("Runner initialized!")
-
 
     def init_neptune(self):
         self.neptune_run = neptune.init_run(
@@ -58,49 +59,23 @@ class ExperimentRunner:
         return dataset["test"], dataset["dev"]
 
     def parse_configs(self):
-        def load_config(config_path):
-            config = configparser.ConfigParser()
-            config.read(config_path)
-            return config
-
+        
+        self.config_dict = {}
         parser = argparse.ArgumentParser(description="Experiment runner")
         parser.add_argument("-m", "--model_config", type=str, help="Model Config Path")
         parser.add_argument(
             "-e", "--experiment_config", type=str, help="Experiment Config Path"
         )
+        
         args = parser.parse_args()
-
-        model_config = load_config(args.model_config)
-        experiment_config = load_config(args.experiment_config)
-
-        config_dict = {}
-
-        for config_file in [model_config, experiment_config]:
-            for section in config_file.sections():
-                for key in config_file[section]:
-                    config_dict[key] = config_file[section][key]
-
-        for key in config_dict:
-            if config_dict[key] == "True":
-                config_dict[key] = True
-            if config_dict[key] == "False":
-                config_dict[key] = False
-            if isinstance(config_dict[key], str) and config_dict[key].isdigit():
-                config_dict[key] = int(config_dict[key])
 
         self.config_dict = config_dict
         print("Config parsed!")
         print(self.config_dict)
-        self.config_dict["model"] = str(self.config_dict["model"])
-        if '~' in self.config_dict["model"]:
-            self.config_dict["model"] = os.path.expanduser(self.config_dict["model"])
-
-        print(str(self.config_dict["model"]))
 
     def set_model(self):
         self.llm = LLM(
             model=str(self.config_dict["model"]),
-            #worker_use_ray=True,
             trust_remote_code=True,
             dtype="auto",
             tensor_parallel_size=int(self.config_dict["n_gpus"]),
