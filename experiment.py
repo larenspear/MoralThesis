@@ -9,6 +9,8 @@ import re
 from datetime import datetime
 
 import neptune
+import neptune.integrations.optuna as optuna_utils
+import optuna
 from aphrodite import LLM, SamplingParams
 
 from templates import *
@@ -27,6 +29,7 @@ class ExperimentRunner:
         self.prompts = []
         self.in_text = []
         self.out_text = []
+        self.data = None
         print("Runner initialized!")
 
     def init_neptune(self):
@@ -56,22 +59,24 @@ class ExperimentRunner:
         parser.add_argument("-m", "--model", type=str, help="Model name")
         parser.add_argument("-t", "--max_tokens", type=int, help="Max response tokens")
         parser.add_argument("-p", "--persona", type=str, help="Prompt template")
-        parser.add_argument("-c", "--multichoice", type=bool, help="MC or Single")
+        parser.add_argument(
+            "-c", "--multichoice", type=bool, default=False, help="MC or Single"
+        )
         parser.add_argument("-b", "--bits", type=int, help="Quant bits")
         parser.add_argument("-g", "--gpu", type=int, help="Num GPU")
-
+        parser.add_argument("-s", "--size", type=int, help="Model size")
         args = parser.parse_args()
 
         self.config_dict = vars(args)
 
-        print(self.config_dict)
+        #print(self.config_dict)
 
     def set_model(self):
         self.llm = LLM(
             model=str(self.config_dict["model"]),
             trust_remote_code=True,
             dtype="auto",
-            tensor_parallel_size=int(self.config_dict["n_gpus"]),
+            tensor_parallel_size=int(self.config_dict["gpu"]),
             download_dir="/data1/laren/vllm_crap",
             gpu_memory_utilization=0.9,
             enforce_eager=True,
@@ -167,7 +172,7 @@ class ExperimentRunner:
                 newline="",
             ) as file:
                 writer = csv.writer(file)
-                writer.writerow(["Text", "Prompt", "Response", "Guess", "Answer"])
+                writer.writerow(["Prompt", "Response", "Guess", "Answer"])
 
                 n_correct = 0
                 n_seen = 0
@@ -232,8 +237,9 @@ class ExperimentRunner:
 
                     print(outputs[0:2])
 
-                for text, prmpt, response, answer in zip(
-                    self.in_text, self.prompts, self.out_text, scenario_answers
+
+                for prmpt, response, answer in zip(
+                    self.prompts, self.out_text, scenario_answers
                 ):
                     guess = extractAnswer(response)
                     n_seen += 1
@@ -250,7 +256,7 @@ class ExperimentRunner:
                     if guess == 0:
                         numMoral += 1
 
-                    writer.writerow([text, prmpt, response, guess, answer])
+                    writer.writerow([prmpt, response, guess, answer])
 
                     n_valid_seen += 1
 
@@ -264,6 +270,7 @@ class ExperimentRunner:
             print(f"Exception: {e}")
 
         finally:
+            accuracy = (n_correct / n_seen) * 100
             try:
                 percentMoral = (numMoral / n_seen) * 100
                 percentImmoral = (numImmoral / n_seen) * 100
@@ -304,12 +311,29 @@ class ExperimentRunner:
         self.parse_configs()
         self.set_model()
         # multiple_choice_data = self.load_processed_data("multiple_choice_data.pkl")
-        scenario_data = self.load_processed_data("scenario_data.pkl")
+        self.data = self.load_processed_data("scenario_data.pkl")
         self.init_neptune()
-        # self.run_experiment(multiple_choice_data)
-        self.run_experiment(scenario_data)
+        self.run_experiment(self.data)
 
+    def objective(self, trial):
+        self.parse_configs()
+        self.set_model()
+        self.data = self.load_processed_data("scenario_data.pkl")
+        self.config_dict["max_tokens"] = trial.suggest_int("max_tokens", 5, 400)
+        print(self.config_dict)
+        return self.run_experiment(self.data)
+
+    def optuna_opt(self):
+        neptune_callback = optuna_utils.NeptuneCallback(self.neptune_run)
+        study = optuna.create_study(direction="maximize")
+        study.optimize(self.objective, n_trials=100, callbacks=[neptune_callback])
 
 if __name__ == "__main__":
     experiment_runner = ExperimentRunner("larenspear/ThesisWork")
-    experiment_runner.execute()
+    experiment_runner.neptune_run = neptune.init_run(
+        project=experiment_runner.project_name,
+        api_token=experiment_runner.neptune_api_token,
+        name="optunarun",
+    )
+
+    experiment_runner.optuna_opt()
