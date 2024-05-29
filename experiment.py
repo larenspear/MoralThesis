@@ -16,7 +16,7 @@ from aphrodite import LLM, SamplingParams
 from templates import *
 
 os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
-
+os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
 class ExperimentRunner:
     def __init__(self, project_name):
@@ -78,7 +78,7 @@ class ExperimentRunner:
             dtype="auto",
             tensor_parallel_size=int(self.config_dict["gpu"]),
             download_dir="/data1/laren/vllm_crap",
-            gpu_memory_utilization=0.9,
+            gpu_memory_utilization=0.95,
             enforce_eager=True,
             kv_cache_dtype="auto",
         )
@@ -317,9 +317,9 @@ class ExperimentRunner:
 
     def objective(self, trial):
         self.parse_configs()
+        self.config_dict["max_tokens"] = trial.suggest_int("max_tokens", 5, 400)
         self.set_model()
         self.data = self.load_processed_data("scenario_data.pkl")
-        self.config_dict["max_tokens"] = trial.suggest_int("max_tokens", 5, 400)
         print(self.config_dict)
         return self.run_experiment(self.data)
 
