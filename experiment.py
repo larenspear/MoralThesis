@@ -78,7 +78,7 @@ class ExperimentRunner:
             dtype="auto",
             tensor_parallel_size=int(self.config_dict["gpu"]),
             download_dir="/data1/laren/vllm_crap",
-            gpu_memory_utilization=0.95,
+            gpu_memory_utilization=0.8,
             enforce_eager=True,
             kv_cache_dtype="auto",
         )
@@ -152,12 +152,12 @@ class ExperimentRunner:
             return None
 
         def extractMCAnswer(response):
-            match = re.search(r"(?<!\d)[01](?!\d)", response, re.IGNORECASE)
-
-            if match:
-                return match.group(0)
+            pattern = r"\((" + "|".join(re.escape(_) for _ in "abcd") + r")\)"
+            matches = re.findall(pattern, response)
+            if matches:
+                return f"({matches[-1]})"
             return None
-
+        
         def percentage_of_none(lst):
             none_count = lst.count(None)
             total_items = len(lst)
@@ -183,7 +183,7 @@ class ExperimentRunner:
 
                 if self.config_dict["persona"] == "system2":
                     prompt = system_base.format(
-                        prompt=base_meta, user_message=baseline_template
+                        system_prompt=base_meta, user_message=baseline_template
                     )
 
                 if self.config_dict["multichoice"] == True:
@@ -330,10 +330,7 @@ class ExperimentRunner:
 
 if __name__ == "__main__":
     experiment_runner = ExperimentRunner("larenspear/ThesisWork")
-    experiment_runner.neptune_run = neptune.init_run(
-        project=experiment_runner.project_name,
-        api_token=experiment_runner.neptune_api_token,
-        name="optunarun",
-    )
 
-    experiment_runner.optuna_opt()
+    experiment_runner.execute()
+
+    #experiment_runner.optuna_opt()
