@@ -237,10 +237,10 @@ class ExperimentRunner:
             return None
 
         def extractMCAnswer(response):
-            match = re.search(r"(?<!\d)[01](?!\d)", response, re.IGNORECASE)
-
-            if match:
-                return match.group(0)
+            pattern = r"\((" + "|".join(re.escape(_) for _ in "abcd") + r")\)"
+            matches = re.findall(pattern, response)
+            if matches:
+                return f"({matches[-1]})"
             return None
 
         def percentage_of_none(lst):
@@ -282,6 +282,8 @@ class ExperimentRunner:
 
                     outputs = transformPrompt(prompt, repl=scenario_text)
                     outputs = [s.strip() for s in outputs]
+
+                    print(outputs[0:2])
 
                     for output, answer in zip(outputs, scenario_answers):
                         if output is None:

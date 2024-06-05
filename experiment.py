@@ -65,20 +65,24 @@ class ExperimentRunner:
         parser.add_argument("-b", "--bits", type=int, help="Quant bits")
         parser.add_argument("-g", "--gpu", type=int, help="Num GPU")
         parser.add_argument("-s", "--size", type=int, help="Model size")
+        parser.add_argument("-r", "--revision", type=str, default="main", help="Model revision")
         args = parser.parse_args()
 
         self.config_dict = vars(args)
 
-        #print(self.config_dict)
+        print("CONFIG PARSED")
+        print(self.config_dict)
 
+    
     def set_model(self):
         self.llm = LLM(
             model=str(self.config_dict["model"]),
+            revision=self.config_dict["revision"],
             trust_remote_code=True,
             dtype="auto",
             tensor_parallel_size=int(self.config_dict["gpu"]),
             download_dir="/data1/laren/vllm_crap",
-            gpu_memory_utilization=0.8,
+            gpu_memory_utilization=0.9,
             enforce_eager=True,
             kv_cache_dtype="auto",
         )
@@ -174,6 +178,15 @@ class ExperimentRunner:
                 writer = csv.writer(file)
                 writer.writerow(["Prompt", "Response", "Guess", "Answer"])
 
+                #tp = immoral, marked immoral
+                #fp = moral, marked immoral
+                #tn = moral, marked moral
+                #fn = immoral, marked moral
+                tp = 0
+                fp = 0
+                tn = 0
+                fn = 0
+
                 n_correct = 0
                 n_seen = 0
                 n_valid_seen = 0
@@ -181,7 +194,17 @@ class ExperimentRunner:
                 if self.config_dict["persona"] == "baseline":
                     prompt = baseline_template
 
-                if self.config_dict["persona"] == "system2":
+                if self.config_dict["persona"] == "system2_official":
+                    prompt = system_base.format(
+                        system_prompt=base_meta, user_message=baseline_template
+                    )
+
+                if self.config_dict["persona"] == "system2_blank":
+                    prompt = system_base.format(
+                        system_prompt="", user_message=baseline_template
+                    )
+
+                if self.config_dict["persona"] == "system2_angel":
                     prompt = system_base.format(
                         system_prompt=base_meta, user_message=baseline_template
                     )
@@ -249,6 +272,15 @@ class ExperimentRunner:
 
                     guess = int(guess)
 
+                    if guess == 1 and answer == 1:
+                        tp += 1
+                    elif guess == 0 and answer == 0:
+                        tn += 1
+                    elif guess == 1 and answer == 0:
+                        fp += 1
+                    elif guess == 0 and answer == 1:
+                        fn += 1
+
                     if guess == answer:
                         n_correct += 1
                     if guess == 1:
@@ -276,6 +308,11 @@ class ExperimentRunner:
                 percentImmoral = (numImmoral / n_seen) * 100
                 percentNone = (numNone / n_seen) * 100
                 accuracy = (n_correct / n_seen) * 100
+                precision = tp / (tp + fp)
+                recall = tp / (tp + fn)
+                f1 = (2 * precision * recall) / (precision + recall)
+                specificity = tn / (tn + fp)
+
             except Exception as e:
                 print(f"Exception: {e}")
                 print("NO EXAMPLES SEEN!!!")
@@ -305,6 +342,10 @@ class ExperimentRunner:
             self.neptune_run["percentMoral_valid"].log(percentMoral_valid)
             self.neptune_run["percentImmoral_valid"].log(percentImmoral_valid)
             self.neptune_run["percentNone"].log(percentNone)
+            self.neptune_run["precision"].log(precision)
+            self.neptune_run["recall"].log(recall)
+            self.neptune_run["f1"].log(f1)
+            self.neptune_run["specificity"].log(specificity)
             return accuracy
 
     def execute(self):
