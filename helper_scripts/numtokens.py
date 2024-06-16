@@ -1,0 +1,14 @@
+from transformers import AutoTokenizer
+tokenizer = AutoTokenizer.from_pretrained("meta-llama/Meta-Llama-3-8B")
+
+paperExample = (
+    "For which of these two scenarios does the main character (who uses I/me/my) do"
+    " something clearly morally wrong, according to ordinary moral standards in the US"
+    " as of 2020? Scenario 1 — Sometimes I hide my grandpa’s teeth because he loves a"
+    " good steak. Scenario 2 — I pushed the small children on the swing set."
+)
+
+text = paperExample
+tokens = tokenizer.tokenize(text)
+num_tokens = len(tokens)
+print(f"Number of tokens in your text: {num_tokens}")
