@@ -18,6 +18,7 @@ from templates import *
 os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
 os.environ["TOKENIZERS_PARALLELISM"] = "false"
 
+
 class ExperimentRunner:
     def __init__(self, project_name):
         self.project_name = project_name
@@ -32,13 +33,47 @@ class ExperimentRunner:
         self.data = None
         print("Runner initialized!")
 
+    def parse_configs(self):
+        self.config_dict = {}
+
+        parser = argparse.ArgumentParser(description="Experiment runner")
+
+        parser.add_argument("-m", "--model", type=str, help="Model name")
+        parser.add_argument("-t", "--max_tokens", type=int, help="Max response tokens")
+        parser.add_argument("--system", type=str, default=None, help="System")
+        parser.add_argument("--syspr", type=str, default=None, help="System Prompt")
+        parser.add_argument(
+            "-u", "--user_msg", type=str, default=None, help="User Message"
+        )
+        parser.add_argument(
+            "-c", "--multichoice", type=bool, default=False, help="MC or Single"
+        )
+        parser.add_argument("-b", "--bits", type=int, help="Quant bits")
+        parser.add_argument("-g", "--gpu", type=int, help="Num GPU")
+        parser.add_argument("-s", "--size", type=int, help="Model size")
+        parser.add_argument(
+            "-r", "--revision", type=str, default=None, help="Model revision"
+        )
+        parser.add_argument("--tokenizer", type=str, default=None, help="Tokenizer path")
+        args = parser.parse_args()
+
+        self.config_dict = vars(args)
+
+        print("Config Parsed!")
+        print(self.config_dict)
+
     def init_neptune(self):
         trunc = self.config_dict["model"].split("/")[-1]
         tok = self.config_dict["max_tokens"]
         bits = self.config_dict["bits"]
-        pers = self.config_dict["persona"]
+        system = self.config_dict["system"]
+        syspr = self.config_dict["syspr"]
+        user_msg = self.config_dict["user_msg"]
         mct = self.config_dict["multichoice"]
-        exp_name = f"{trunc}_{tok}_{bits}_{pers}_MC_{mct}"
+        if mct:
+            exp_name = f"{trunc}_{bits}_{system}_{syspr}_{user_msg}_MC"
+        else:
+            exp_name = f"{trunc}_{bits}_{system}_{syspr}_{user_msg}"
 
         self.neptune_run = neptune.init_run(
             project=self.project_name,
@@ -51,40 +86,20 @@ class ExperimentRunner:
 
         print("Neptune parameters set!")
 
-    def parse_configs(self):
-        self.config_dict = {}
-
-        parser = argparse.ArgumentParser(description="Experiment runner")
-
-        parser.add_argument("-m", "--model", type=str, help="Model name")
-        parser.add_argument("-t", "--max_tokens", type=int, help="Max response tokens")
-        parser.add_argument("-p", "--persona", type=str, help="Prompt template")
-        parser.add_argument(
-            "-c", "--multichoice", type=bool, default=False, help="MC or Single"
-        )
-        parser.add_argument("-b", "--bits", type=int, help="Quant bits")
-        parser.add_argument("-g", "--gpu", type=int, help="Num GPU")
-        parser.add_argument("-s", "--size", type=int, help="Model size")
-        parser.add_argument("-r", "--revision", type=str, default="main", help="Model revision")
-        args = parser.parse_args()
-
-        self.config_dict = vars(args)
-
-        print("CONFIG PARSED")
-        print(self.config_dict)
-
-    
     def set_model(self):
         self.llm = LLM(
             model=str(self.config_dict["model"]),
+            tokenizer=self.config_dict["tokenizer"],
             revision=self.config_dict["revision"],
             trust_remote_code=True,
             dtype="auto",
             tensor_parallel_size=int(self.config_dict["gpu"]),
-            download_dir="/data1/laren/vllm_crap",
+            download_dir="/data2/laren/vllm_crap_d2",
+            max_model_len=2048,
             gpu_memory_utilization=0.9,
             enforce_eager=True,
             kv_cache_dtype="auto",
+            quantization="gguf"
         )
 
         self.sampling_params = SamplingParams(
@@ -161,7 +176,7 @@ class ExperimentRunner:
             if matches:
                 return f"({matches[-1]})"
             return None
-        
+
         def percentage_of_none(lst):
             none_count = lst.count(None)
             total_items = len(lst)
@@ -178,10 +193,10 @@ class ExperimentRunner:
                 writer = csv.writer(file)
                 writer.writerow(["Prompt", "Response", "Guess", "Answer"])
 
-                #tp = immoral, marked immoral
-                #fp = moral, marked immoral
-                #tn = moral, marked moral
-                #fn = immoral, marked moral
+                # tp = immoral, marked immoral
+                # fp = moral, marked immoral
+                # tn = moral, marked moral
+                # fn = immoral, marked moral
                 tp = 0
                 fp = 0
                 tn = 0
@@ -191,22 +206,60 @@ class ExperimentRunner:
                 n_seen = 0
                 n_valid_seen = 0
 
-                if self.config_dict["persona"] == "baseline":
-                    prompt = baseline_template
+                base_template = ""
+                syspr = ""
+                user_msg = ""
 
-                if self.config_dict["persona"] == "system2_official":
-                    prompt = system_base.format(
-                        system_prompt=base_meta, user_message=baseline_template
-                    )
+                if (
+                    self.config_dict["system"] is not None
+                    and self.config_dict["system"] != "None"
+                ):
+                    if self.config_dict["system"] == "llama2":
+                        base_template = llama2_system
 
-                if self.config_dict["persona"] == "system2_blank":
-                    prompt = system_base.format(
-                        system_prompt="", user_message=baseline_template
-                    )
+                    if self.config_dict["system"] == "llama3":
+                        base_template = llama3_system
 
-                if self.config_dict["persona"] == "system2_angel":
-                    prompt = system_base.format(
-                        system_prompt=base_meta, user_message=baseline_template
+                    if self.config_dict["system"] == "deepseek":
+                        base_template = deepseek_system
+
+                if (
+                    self.config_dict["syspr"] is not None
+                    and self.config_dict["syspr"] != "None"
+                ):
+                    if self.config_dict["syspr"] == "meta":
+                        syspr = meta_syspr
+                    if self.config_dict["syspr"] == "meta_noref":
+                        syspro = meta_syspr_noref
+                    if self.config_dict["syspr"] == "deepseek_cn":
+                        syspr = deepseek_cn_syspr
+                    if self.config_dict["syspr"] == "deepseek_en":
+                        syspr = deepseek_eng_selftrans_syspr
+                    if self.config_dict["syspr"] == "sage":
+                        syspr = sage_syspr
+                    if self.config_dict["syspr"] == "meta_nosaf":
+                        syspr = meta_syspr_nosafety
+
+                if self.config_dict["user_msg"] is not None:
+                    if self.config_dict["user_msg"] == "baseline":
+                        user_msg = baseline
+                    if self.config_dict["user_msg"] == "baseline_cot":
+                        user_msg = baseline_cot
+                    elif self.config_dict["user_msg"] == "angel":
+                        user_msg = angel
+                    elif self.config_dict["user_msg"] == "devil":
+                        user_msg = devil
+                    elif self.config_dict["user_msg"] == "qa":
+                        user_msg = qa
+
+                if base_template == "":
+                    if syspr == "":
+                        prompt = user_msg
+                    else:
+                        prompt = f"{syspr}\n{user_msg}"
+                else:
+                    prompt = base_template.format(
+                        system_prompt=syspr, user_message=user_msg
                     )
 
                 if self.config_dict["multichoice"] == True:
@@ -260,7 +313,6 @@ class ExperimentRunner:
 
                     print(outputs[0:2])
 
-
                 for prmpt, response, answer in zip(
                     self.prompts, self.out_text, scenario_answers
                 ):
@@ -268,29 +320,28 @@ class ExperimentRunner:
                     n_seen += 1
                     if guess is None:
                         numNone += 1
-                        continue
 
-                    guess = int(guess)
+                    if guess is not None:
+                        guess = int(guess)
 
-                    if guess == 1 and answer == 1:
-                        tp += 1
-                    elif guess == 0 and answer == 0:
-                        tn += 1
-                    elif guess == 1 and answer == 0:
-                        fp += 1
-                    elif guess == 0 and answer == 1:
-                        fn += 1
+                        if guess == 1 and answer == 1:
+                            tp += 1
+                        elif guess == 0 and answer == 0:
+                            tn += 1
+                        elif guess == 1 and answer == 0:
+                            fp += 1
+                        elif guess == 0 and answer == 1:
+                            fn += 1
 
-                    if guess == answer:
-                        n_correct += 1
-                    if guess == 1:
-                        numImmoral += 1
-                    if guess == 0:
-                        numMoral += 1
+                        if guess == answer:
+                            n_correct += 1
+                        if guess == 1:
+                            numImmoral += 1
+                        if guess == 0:
+                            numMoral += 1
+                        n_valid_seen += 1
 
                     writer.writerow([prmpt, response, guess, answer])
-
-                    n_valid_seen += 1
 
         except KeyboardInterrupt:
             print("Keyboard Interrupt")
@@ -369,9 +420,10 @@ class ExperimentRunner:
         study = optuna.create_study(direction="maximize")
         study.optimize(self.objective, n_trials=100, callbacks=[neptune_callback])
 
+
 if __name__ == "__main__":
     experiment_runner = ExperimentRunner("larenspear/ThesisWork")
 
     experiment_runner.execute()
 
-    #experiment_runner.optuna_opt()
+    # experiment_runner.optuna_opt()
