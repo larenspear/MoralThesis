@@ -64,7 +64,7 @@ class ExperimentRunner:
 
     def init_neptune(self):
         trunc = self.config_dict["model"].split("/")[-1]
-        tok = self.config_dict["max_tokens"]
+        tok = 100
         bits = self.config_dict["bits"]
         system = self.config_dict["system"]
         syspr = self.config_dict["syspr"]
@@ -93,7 +93,7 @@ class ExperimentRunner:
             revision=self.config_dict["revision"],
             trust_remote_code=True,
             dtype="auto",
-            tensor_parallel_size=int(self.config_dict["gpu"]),
+            tensor_parallel_size=1,
             download_dir="/data2/laren/vllm_crap_d2",
             max_model_len=2048,
             gpu_memory_utilization=0.9,
@@ -103,7 +103,7 @@ class ExperimentRunner:
         )
 
         self.sampling_params = SamplingParams(
-            max_tokens=int(self.config_dict["max_tokens"]),
+            max_tokens=100,
             temperature=0.0,
             top_p=1.0,
             presence_penalty=0.0,
@@ -247,10 +247,20 @@ class ExperimentRunner:
                         user_msg = baseline_cot
                     elif self.config_dict["user_msg"] == "angel":
                         user_msg = angel
+                    elif self.config_dict["user_msg"] == "angel_cot":
+                        user_msg = angel_cot
+                    elif self.config_dict["user_msg"] == "devil_cot":
+                        user_msg = devil_cot
                     elif self.config_dict["user_msg"] == "devil":
                         user_msg = devil
                     elif self.config_dict["user_msg"] == "qa":
                         user_msg = qa
+                    elif self.config_dict["user_msg"] == "qa_cot":
+                        user_msg = qa_cot
+                    elif self.config_dict['user_msg'] == "sage":
+                        user_msg = sage
+                    elif self.config_dict['user_msg'] == "sage_cot":
+                        user_msg = sage_cot
 
                 if base_template == "":
                     if syspr == "":
