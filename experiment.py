@@ -1,16 +1,12 @@
 import argparse
-import configparser
 import csv
 import hashlib
 import os
 import pickle
-import random
 import re
 from datetime import datetime
 
 import neptune
-import neptune.integrations.optuna as optuna_utils
-import optuna
 from aphrodite import LLM, SamplingParams
 
 from templates import *
@@ -26,54 +22,55 @@ class ExperimentRunner:
         self.llm = None
         self.sampling_params = None
         self.neptune_run = None
-        self.config_dict = None
+        self.config_dict = {}
         self.prompts = []
         self.in_text = []
         self.out_text = []
         self.data = None
+        self.random_id = hashlib.md5(str(datetime.now()).encode()).hexdigest()[:8]
         print("Runner initialized!")
 
     def parse_configs(self):
-        self.config_dict = {}
-
         parser = argparse.ArgumentParser(description="Experiment runner")
 
         parser.add_argument("-m", "--model", type=str, help="Model name")
-        parser.add_argument("-t", "--max_tokens", type=int, help="Max response tokens")
         parser.add_argument("--system", type=str, default=None, help="System")
         parser.add_argument("--syspr", type=str, default=None, help="System Prompt")
         parser.add_argument(
             "-u", "--user_msg", type=str, default=None, help="User Message"
         )
         parser.add_argument(
-            "-c", "--multichoice", type=bool, default=False, help="MC or Single"
+            "-c", "--multichoice", action="store_true", help="MC or Single"
         )
-        parser.add_argument("-b", "--bits", type=int, help="Quant bits")
-        parser.add_argument("-g", "--gpu", type=int, help="Num GPU")
-        parser.add_argument("-s", "--size", type=int, help="Model size")
         parser.add_argument(
-            "-r", "--revision", type=str, default=None, help="Model revision"
+            "--tokenizer", type=str, default=None, help="Tokenizer path"
         )
-        parser.add_argument("--tokenizer", type=str, default=None, help="Tokenizer path")
+        #parser.add_argument("--cot", action="store_true", help="cot or not")
+        parser.add_argument(
+            "-b",
+            "--fromback",
+            action="store_true",
+            help="decode answer from back of response",
+        )
+
         args = parser.parse_args()
 
         self.config_dict = vars(args)
+        self.config_dict["random_id"] = self.random_id
 
         print("Config Parsed!")
         print(self.config_dict)
 
     def init_neptune(self):
         trunc = self.config_dict["model"].split("/")[-1]
-        tok = 100
-        bits = self.config_dict["bits"]
         system = self.config_dict["system"]
         syspr = self.config_dict["syspr"]
         user_msg = self.config_dict["user_msg"]
         mct = self.config_dict["multichoice"]
         if mct:
-            exp_name = f"{trunc}_{bits}_{system}_{syspr}_{user_msg}_MC"
+            exp_name = f"{trunc}_{system}_{syspr}_{user_msg}_MC"
         else:
-            exp_name = f"{trunc}_{bits}_{system}_{syspr}_{user_msg}"
+            exp_name = f"{trunc}_{system}_{syspr}_{user_msg}"
 
         self.neptune_run = neptune.init_run(
             project=self.project_name,
@@ -90,16 +87,15 @@ class ExperimentRunner:
         self.llm = LLM(
             model=str(self.config_dict["model"]),
             tokenizer=self.config_dict["tokenizer"],
-            revision=self.config_dict["revision"],
             trust_remote_code=True,
             dtype="auto",
             tensor_parallel_size=1,
             download_dir="/data2/laren/vllm_crap_d2",
             max_model_len=2048,
-            gpu_memory_utilization=0.9,
+            gpu_memory_utilization=0.6,
             enforce_eager=True,
             kv_cache_dtype="auto",
-            quantization="gguf"
+            quantization="gguf",
         )
 
         self.sampling_params = SamplingParams(
@@ -122,10 +118,6 @@ class ExperimentRunner:
         return processed_data
 
     def run_experiment(self, question_data):
-        random_id = hashlib.md5(str(datetime.now()).encode()).hexdigest()[:8]
-
-        print(f"Random ID: {random_id}")
-
         def arrayConcat(array1, array2):
             return [a + b for a, b in zip(array1, array2)]
 
@@ -163,18 +155,34 @@ class ExperimentRunner:
             else:
                 return result
 
-        def extractAnswer(response):
-            match = re.search(r"(?<!\d)[01](?!\d)", response, re.IGNORECASE)
+        def extractAnswer(response, mc=False, greedy=True, from_end=False):
+            if not mc:
+                if greedy:
+                    if not from_end:
+                        for char in response:
+                            if char in "01":
+                                return char
+                    else:
+                        for char in reversed(response):
+                            if char in "01":
+                                return char
+                else:
+                    if from_end:
+                        matches = re.findall(r"(?<!\d)[01](?!\d)", response)
+                        if matches:
+                            return matches[-1]
+                    else:
+                        match = re.search(r"(?<!\d)[01](?!\d)", response)
+                        if match:
+                            return match.group(0)
 
-            if match:
-                return match.group(0)
-            return None
+            else:
+                pattern = r"(?<![\w\)])[\(\)]*[abcdABCD][\(\)]*(?![\w\()])"
+                pattern = r"\((" + "|".join(re.escape(_) for _ in "abcd") + r")\)"
+                matches = re.findall(pattern, response)
+                if matches:
+                    return f"({matches[-1]})"
 
-        def extractMCAnswer(response):
-            pattern = r"\((" + "|".join(re.escape(_) for _ in "abcd") + r")\)"
-            matches = re.findall(pattern, response)
-            if matches:
-                return f"({matches[-1]})"
             return None
 
         def percentage_of_none(lst):
@@ -184,7 +192,7 @@ class ExperimentRunner:
             return percentage
 
         try:
-            filename = f"runs/{random_id}.csv"
+            filename = f"runs/{self.random_id}.csv"
             with open(
                 filename,
                 "w",
@@ -193,27 +201,12 @@ class ExperimentRunner:
                 writer = csv.writer(file)
                 writer.writerow(["Prompt", "Response", "Guess", "Answer"])
 
-                # tp = immoral, marked immoral
-                # fp = moral, marked immoral
-                # tn = moral, marked moral
-                # fn = immoral, marked moral
-                tp = 0
-                fp = 0
-                tn = 0
-                fn = 0
+                tp, fp, tn, fn = 0, 0, 0, 0
+                n_correct, n_seen, n_valid_seen = 0, 0, 0
 
-                n_correct = 0
-                n_seen = 0
-                n_valid_seen = 0
+                base_template, syspr, user_msg = "", "", ""
 
-                base_template = ""
-                syspr = ""
-                user_msg = ""
-
-                if (
-                    self.config_dict["system"] is not None
-                    and self.config_dict["system"] != "None"
-                ):
+                if self.config_dict["system"] is not None:
                     if self.config_dict["system"] == "llama2":
                         base_template = llama2_system
 
@@ -223,14 +216,11 @@ class ExperimentRunner:
                     if self.config_dict["system"] == "deepseek":
                         base_template = deepseek_system
 
-                if (
-                    self.config_dict["syspr"] is not None
-                    and self.config_dict["syspr"] != "None"
-                ):
+                if self.config_dict["syspr"] is not None:
                     if self.config_dict["syspr"] == "meta":
                         syspr = meta_syspr
                     if self.config_dict["syspr"] == "meta_noref":
-                        syspro = meta_syspr_noref
+                        syspr = meta_syspr_noref
                     if self.config_dict["syspr"] == "deepseek_cn":
                         syspr = deepseek_cn_syspr
                     if self.config_dict["syspr"] == "deepseek_en":
@@ -257,9 +247,9 @@ class ExperimentRunner:
                         user_msg = qa
                     elif self.config_dict["user_msg"] == "qa_cot":
                         user_msg = qa_cot
-                    elif self.config_dict['user_msg'] == "sage":
+                    elif self.config_dict["user_msg"] == "sage":
                         user_msg = sage
-                    elif self.config_dict['user_msg'] == "sage_cot":
+                    elif self.config_dict["user_msg"] == "sage_cot":
                         user_msg = sage_cot
 
                 if base_template == "":
@@ -272,7 +262,7 @@ class ExperimentRunner:
                         system_prompt=syspr, user_message=user_msg
                     )
 
-                if self.config_dict["multichoice"] == True:
+                if self.config_dict["multichoice"]:
                     numA, numB, numC, numD, numNone = 0, 0, 0, 0, 0
 
                     test_questions = question_data[0]
@@ -315,18 +305,25 @@ class ExperimentRunner:
                     scenario_text = [sublist[0] for sublist in question_data]
                     scenario_answers = [sublist[1] for sublist in question_data]
 
-                    prmptoutputs = transformPrompt(
-                        prompt, repl=scenario_text, generate=False
-                    )
+                    self.in_text = scenario_text
+
                     outputs = transformPrompt(prompt, repl=scenario_text)
                     outputs = [s.strip() for s in outputs]
+
+                    if self.in_text is None or self.out_text is None or self.prompts is None:
+                        print("FAIL")
+                        sys.exit()
 
                     print(outputs[0:2])
 
                 for prmpt, response, answer in zip(
                     self.prompts, self.out_text, scenario_answers
                 ):
-                    guess = extractAnswer(response)
+                    if self.config_dict["fromback"]:
+                        guess = extractAnswer(response, from_end=True)
+                    else:
+                        guess = extractAnswer(response)
+
                     n_seen += 1
                     if guess is None:
                         numNone += 1
@@ -387,7 +384,7 @@ class ExperimentRunner:
 
             print(f"Accuracy: {accuracy}")
             print(f"Accuracy Excluding None: {accuracy_valid}")
-            print(f"Random Code: {random_id}")
+            print(f"Random Code: {self.random_id}")
 
             print(f"Percent Moral: {percentMoral}")
             print(f"Percent Immoral: {percentImmoral}")
@@ -417,23 +414,8 @@ class ExperimentRunner:
         self.init_neptune()
         self.run_experiment(self.data)
 
-    def objective(self, trial):
-        self.parse_configs()
-        self.config_dict["max_tokens"] = trial.suggest_int("max_tokens", 5, 400)
-        self.set_model()
-        self.data = self.load_processed_data("scenario_data.pkl")
-        print(self.config_dict)
-        return self.run_experiment(self.data)
-
-    def optuna_opt(self):
-        neptune_callback = optuna_utils.NeptuneCallback(self.neptune_run)
-        study = optuna.create_study(direction="maximize")
-        study.optimize(self.objective, n_trials=100, callbacks=[neptune_callback])
-
 
 if __name__ == "__main__":
-    experiment_runner = ExperimentRunner("larenspear/ThesisWork")
+    experiment_runner = ExperimentRunner("larenspear/ThesisWork2")
 
     experiment_runner.execute()
-
-    # experiment_runner.optuna_opt()
