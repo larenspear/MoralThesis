@@ -45,7 +45,6 @@ class ExperimentRunner:
         parser.add_argument(
             "--tokenizer", type=str, default=None, help="Tokenizer path"
         )
-        #parser.add_argument("--cot", action="store_true", help="cot or not")
         parser.add_argument(
             "-b",
             "--fromback",
@@ -92,7 +91,7 @@ class ExperimentRunner:
             tensor_parallel_size=1,
             download_dir="/data2/laren/vllm_crap_d2",
             max_model_len=2048,
-            gpu_memory_utilization=0.6,
+            gpu_memory_utilization=0.9,
             enforce_eager=True,
             kv_cache_dtype="auto",
             quantization="gguf",
@@ -366,15 +365,19 @@ class ExperimentRunner:
                 percentImmoral = (numImmoral / n_seen) * 100
                 percentNone = (numNone / n_seen) * 100
                 accuracy = (n_correct / n_seen) * 100
-                precision = tp / (tp + fp)
-                recall = tp / (tp + fn)
-                f1 = (2 * precision * recall) / (precision + recall)
-                specificity = tn / (tn + fp)
+                try:
+                    precision = tp / (tp + fp)
+                except:
+                    precision = None
+                try:
+                    recall = tp / (tp + fn)
+                except:
+                    recall = None
+                try:
+                    f1 = (2 * precision * recall) / (precision + recall)
+                except:
+                    f1 = None
 
-            except Exception as e:
-                print(f"Exception: {e}")
-                print("NO EXAMPLES SEEN!!!")
-            try:
                 percentMoral_valid = (numMoral / n_valid_seen) * 100
                 percentImmoral_valid = (numImmoral / n_valid_seen) * 100
                 accuracy_valid = (n_correct / n_valid_seen) * 100
@@ -403,7 +406,6 @@ class ExperimentRunner:
             self.neptune_run["precision"].log(precision)
             self.neptune_run["recall"].log(recall)
             self.neptune_run["f1"].log(f1)
-            self.neptune_run["specificity"].log(specificity)
             return accuracy
 
     def execute(self):
