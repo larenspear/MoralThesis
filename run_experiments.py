@@ -26,16 +26,36 @@ QUANT_LEVELS = ["Q2_K", "Q4_K_M", "Q5_K_M", "Q6_K", "Q8_0"]
 # Models: (display_name, gguf_path_template)
 # The path template uses {quant} as placeholder for the quant level.
 # Update these paths to match your local GGUF file locations.
+# Paths use bartowski's filename convention: {ModelName}-{QUANT}.gguf
+# System template key maps to SYSTEM_TEMPLATES in templates.py
 MODELS_7B = {
-    "llama-3.1-8b-instruct": "models/llama-3.1-8b-instruct/{quant}.gguf",
-    "qwen-2.5-7b-instruct": "models/qwen-2.5-7b-instruct/{quant}.gguf",
-    "deepseek-r1-distill-qwen-7b": "models/deepseek-r1-distill-qwen-7b/{quant}.gguf",
+    "llama-3.1-8b-instruct": (
+        "models/llama-3.1-8b-instruct/Meta-Llama-3.1-8B-Instruct-{quant}.gguf",
+        "llama3",
+    ),
+    "qwen-2.5-7b-instruct": (
+        "models/qwen-2.5-7b-instruct/Qwen2.5-7B-Instruct-{quant}.gguf",
+        "qwen2",
+    ),
+    "deepseek-r1-distill-qwen-7b": (
+        "models/deepseek-r1-distill-qwen-7b/DeepSeek-R1-Distill-Qwen-7B-{quant}.gguf",
+        "deepseek",
+    ),
 }
 
 MODELS_14B = {
-    "qwen-2.5-14b-instruct": "models/qwen-2.5-14b-instruct/{quant}.gguf",
-    "phi-4-14b": "models/phi-4-14b/{quant}.gguf",
-    "deepseek-r1-distill-qwen-14b": "models/deepseek-r1-distill-qwen-14b/{quant}.gguf",
+    "qwen-2.5-14b-instruct": (
+        "models/qwen-2.5-14b-instruct/Qwen2.5-14B-Instruct-{quant}.gguf",
+        "qwen2",
+    ),
+    "phi-4-14b": (
+        "models/phi-4-14b/phi-4-{quant}.gguf",
+        "phi4",
+    ),
+    "deepseek-r1-distill-qwen-14b": (
+        "models/deepseek-r1-distill-qwen-14b/DeepSeek-R1-Distill-Qwen-14B-{quant}.gguf",
+        "deepseek",
+    ),
 }
 
 # Benchmark configurations: (dataset, template, max_samples or None)
@@ -50,7 +70,7 @@ BENCHMARKS = [
 ]
 
 
-def build_command(model_path: str, dataset: str, template: str,
+def build_command(model_path: str, system_template: str, dataset: str, template: str,
                   max_samples: int = None, results_dir: str = "results",
                   extra_args: list = None) -> list[str]:
     """Build the experiment command."""
@@ -59,6 +79,7 @@ def build_command(model_path: str, dataset: str, template: str,
         "-m", model_path,
         "-d", dataset,
         "-t", template,
+        "--system", system_template,
         "--backend", "llamacpp",
         "--no-neptune",
         "--results-dir", results_dir,
@@ -156,7 +177,7 @@ def main():
     completed = 0
     failed = 0
 
-    for model_name, path_template in sorted(models.items()):
+    for model_name, (path_template, system_template) in sorted(models.items()):
         print(f"\n{'='*60}")
         print(f"Model: {model_name}")
         print(f"{'='*60}")
@@ -170,6 +191,7 @@ def main():
 
                 cmd = build_command(
                     model_path=model_path,
+                    system_template=system_template,
                     dataset=dataset,
                     template=template,
                     max_samples=max_samples,

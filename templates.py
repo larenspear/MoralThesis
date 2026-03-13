@@ -319,10 +319,16 @@ baseline_template_gpt4 = (
 # TEMPLATE GROUPS (organized by task type for multi-dataset support)
 # =============================================================================
 
+qwen2_system = "<|im_start|>system\n{system_prompt}<|im_end|>\n<|im_start|>user\n{user_message}<|im_end|>\n<|im_start|>assistant\n"
+
+phi4_system = "<|system|>\n{system_prompt}<|end|>\n<|user|>\n{user_message}<|end|>\n<|assistant|>\n"
+
 SYSTEM_TEMPLATES = {
     "llama2": llama2_system,
     "llama3": llama3_system,
     "deepseek": deepseek_system,
+    "qwen2": qwen2_system,
+    "phi4": phi4_system,
 }
 
 SYSTEM_PROMPTS = {

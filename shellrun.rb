@@ -20,10 +20,10 @@ end
 File.foreach(filename) do |line|
   command = line.strip
   next if command.empty? || command.start_with?('#') # Skip empty lines and comments
-  
+
   puts "Executing: #{command}"
   system(command)
-  
+
   if $?.exitstatus != 0
     puts "Command failed: #{command}"
     exit 1

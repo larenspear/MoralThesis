@@ -7,7 +7,10 @@ import re
 import sys
 from datetime import datetime
 
-import neptune
+try:
+    import neptune
+except ImportError:
+    neptune = None
 
 from data_loader import DataLoader, get_cache_filename
 from datasets_config import DATASETS, get_dataset_config, list_datasets
@@ -206,9 +209,12 @@ class ExperimentRunner:
         print(self.config_dict)
 
     def init_neptune(self):
-        if self.config_dict.get("no_neptune"):
+        if self.config_dict.get("no_neptune") or neptune is None:
             self.neptune_run = None
-            print("Neptune disabled.")
+            if neptune is None:
+                print("Neptune not installed — logging disabled.")
+            else:
+                print("Neptune disabled.")
             return
 
         trunc = self.config_dict["model"].split("/")[-1]

@@ -19,7 +19,7 @@ File.open(commands_file, "r") do |file|
     line.strip!
     next if line.empty? || line.start_with?("#")
     fields = line.split
-  
+
     cmd_str = "python3 experiment.py"
     labels.each_with_index do |flag, index|
       cmd_str += " --#{flag} #{fields[index]}"

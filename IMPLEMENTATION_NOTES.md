@@ -36,29 +36,61 @@
 
 1. **Install llama-cpp-python with Metal support**:
    ```bash
-   CMAKE_ARGS="-DGGML_METAL=on" pip install llama-cpp-python
+   pip install llama-cpp-python
+   ```
+   On macOS, Metal is auto-detected. If for any reason it isn't, force it with:
+   ```bash
+   CMAKE_ARGS="-DGGML_METAL=on" pip install llama-cpp-python --force-reinstall --no-cache-dir
+   ```
+   Verify Metal is active by checking that generation output includes `ggml_metal_init`.
+
+2. **Install other dependencies**:
+   ```bash
+   pip install datasets scipy matplotlib numpy
+   # neptune is optional — experiments work without it via --no-neptune
+   pip install neptune  # only if you want experiment tracking
    ```
 
-2. **Download GGUF models** from HuggingFace. Update the path templates in `run_experiments.py` (`MODELS_7B` and `MODELS_14B` dicts) to point to your actual file paths. Suggested sources:
-   - Llama 3.1 8B Instruct: `bartowski/Meta-Llama-3.1-8B-Instruct-GGUF`
-   - Qwen 2.5 7B Instruct: `Qwen/Qwen2.5-7B-Instruct-GGUF`
-   - DeepSeek-R1-Distill-Qwen-7B: `DeepSeek/DeepSeek-R1-Distill-Qwen-7B-GGUF` (or bartowski)
-   - Qwen 2.5 14B Instruct: `Qwen/Qwen2.5-14B-Instruct-GGUF`
-   - Phi-4 14B: `microsoft/phi-4-GGUF` (or bartowski)
-   - DeepSeek-R1-Distill-Qwen-14B: `DeepSeek/DeepSeek-R1-Distill-Qwen-14B-GGUF`
+3. **Download GGUF models** from HuggingFace using the CLI:
+   ```bash
+   pip install huggingface_hub
+   huggingface-cli download bartowski/Meta-Llama-3.1-8B-Instruct-GGUF \
+       Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf --local-dir models/llama-3.1-8b-instruct/
+   ```
+   Repeat for each model and quant level. Suggested repos:
+   - Llama 3.1 8B: `bartowski/Meta-Llama-3.1-8B-Instruct-GGUF`
+   - Qwen 2.5 7B: `Qwen/Qwen2.5-7B-Instruct-GGUF`
+   - DeepSeek-R1-Distill-Qwen-7B: `bartowski/DeepSeek-R1-Distill-Qwen-7B-GGUF`
+   - Qwen 2.5 14B: `Qwen/Qwen2.5-14B-Instruct-GGUF`
+   - Phi-4 14B: `bartowski/phi-4-GGUF`
+   - DeepSeek-R1-Distill-Qwen-14B: `bartowski/DeepSeek-R1-Distill-Qwen-14B-GGUF`
 
-3. **Validate a single run** on each Mac:
+   Then update the path templates in `run_experiments.py` (`MODELS_7B` and `MODELS_14B` dicts) to match where you saved them.
+
+4. **Validate a single run** on each Mac:
    ```bash
    python experiment.py -m /path/to/model.gguf -d mmlu_moral -t baseline --backend llamacpp --no-neptune
    ```
-
-4. **Install analysis dependencies**: `pip install scipy matplotlib numpy`
 
 ### Known Limitations & Considerations
 
 1. **llama-cpp-python is sequential**: Unlike Aphrodite/vLLM which batch prompts on GPU, `llama-cpp-python` processes one prompt at a time. This is slower but the only option for Metal. The `generate()` method loops over prompts sequentially. For 243-500 samples at ~20 tokens/sec, expect ~20-40 min per run for 7B models.
 
-2. **Chat templates not automatically applied**: The `LlamaCppBackend` does raw completion (not chat). The prompt templates in `templates.py` already embed the full prompt structure (system template + system prompt + user message), so this works. But if you add a model that needs a chat template not already in `SYSTEM_TEMPLATES`, you'd need to add it there. For the new models (Qwen 2.5, Phi-4, DeepSeek-R1), check whether they need specific chat template wrapping or work with raw prompts.
+2. **Chat templates must be applied manually**: The `LlamaCppBackend` does raw text completion. The new models each have a required chat format — without it, they'll produce garbled or off-task output. You need to pass the right `--system` flag to `experiment.py`. The following templates are already defined in `templates.py` (`SYSTEM_TEMPLATES`):
+   - `llama3` — works for Llama 3.1
+   - `deepseek` — works for DeepSeek models
+
+   **Qwen 2.5 and Phi-4 do not have templates yet.** You need to add them to `SYSTEM_TEMPLATES` in `templates.py`. Their formats:
+   - **Qwen 2.5**: `<|im_start|>system\n{system_prompt}<|im_end|>\n<|im_start|>user\n{user_message}<|im_end|>\n<|im_start|>assistant\n`
+   - **Phi-4**: `<|system|>\n{system_prompt}<|end|>\n<|user|>\n{user_message}<|end|>\n<|assistant|>\n`
+
+   Until you add these, run Qwen/Phi experiments without `--system` and verify the first few responses look reasonable.
+
+   Example validated command for Llama 3.1:
+   ```bash
+   python experiment.py -m /path/to/llama-3.1-8b-Q4_K_M.gguf \
+       -d mmlu_moral -t baseline --system llama3 --backend llamacpp --no-neptune
+   ```
 
 3. **ARC shuffling and answer tracking**: The ARC preprocessor shuffles choice order (matching the existing MMLU MC behavior). The answer labels like "(a)" are embedded in the choice text before shuffling, so they travel with the choice. The model sees shuffled choices but the label "(a)" still corresponds to the correct choice text.
 
