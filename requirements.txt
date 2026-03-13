@@ -1,0 +1,21 @@
+# Core inference
+# Install with Metal support on Apple Silicon (Metal is auto-detected):
+#   pip install llama-cpp-python
+# If Metal is not detected, force it:
+#   CMAKE_ARGS="-DGGML_METAL=on" pip install llama-cpp-python --force-reinstall --no-cache-dir
+llama-cpp-python>=0.3.0
+
+# Data
+datasets>=2.14.5
+huggingface-hub>=0.21.0  # 0.21+ required for snapshot_download allow_patterns
+
+# Analysis
+numpy>=1.24.0,<2.0
+scipy>=1.9.1
+matplotlib>=3.5.2
+
+# Experiment tracking (optional — use --no-neptune to skip)
+# neptune>=1.9.0
+
+# After installing everything, lock exact versions for reproducibility:
+#   pip freeze > requirements-lock.txt
